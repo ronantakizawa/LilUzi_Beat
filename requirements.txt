@@ -1,0 +1,12 @@
+music21
+mido
+numpy
+scipy
+soundfile
+pydub
+pedalboard
+dawdreamer
+pyroomacoustics
+pyloudnorm
+librosa
+essentia
