@@ -537,10 +537,11 @@ pluck_buf[:, 1] *= (sc_gain * 0.15 + 0.85)
 
 pluck_board = pb.Pedalboard([
     pb.HighpassFilter(cutoff_frequency_hz=200),
-    pb.LowpassFilter(cutoff_frequency_hz=8000),
+    pb.LowpassFilter(cutoff_frequency_hz=1800),
     pb.Reverb(room_size=0.55, damping=0.50, wet_level=0.30, dry_level=0.85, width=0.80),
     pb.Compressor(threshold_db=-14, ratio=2.5, attack_ms=4, release_ms=150),
-    pb.Gain(gain_db=0.5),
+    pb.Gain(gain_db=-2.0),
+    pb.Limiter(threshold_db=-3.0),
 ])
 pluck_buf = apply_pb(pluck_buf, pluck_board)
 print(f'  Pluck  notes={len(pluck_notes)}  max={np.abs(pluck_buf).max():.3f}')
@@ -563,10 +564,11 @@ brass_buf[:, 1] *= (sc_gain * 0.15 + 0.85)
 
 brass_board = pb.Pedalboard([
     pb.HighpassFilter(cutoff_frequency_hz=250),
-    pb.LowpassFilter(cutoff_frequency_hz=7000),
+    pb.LowpassFilter(cutoff_frequency_hz=1600),
     pb.Reverb(room_size=0.45, damping=0.55, wet_level=0.22, dry_level=0.88, width=0.75),
     pb.Compressor(threshold_db=-14, ratio=3.0, attack_ms=2, release_ms=100),
-    pb.Gain(gain_db=0.5),
+    pb.Gain(gain_db=-2.0),
+    pb.Limiter(threshold_db=-3.0),
 ])
 brass_buf = apply_pb(brass_buf, brass_board)
 print(f'  Brass  notes={len(brass_notes)}  max={np.abs(brass_buf).max():.3f}')
@@ -589,10 +591,11 @@ piano_buf[:, 1] *= (sc_gain * 0.15 + 0.85)
 
 piano_board = pb.Pedalboard([
     pb.HighpassFilter(cutoff_frequency_hz=180),
-    pb.LowpassFilter(cutoff_frequency_hz=6000),
+    pb.LowpassFilter(cutoff_frequency_hz=1500),
     pb.Reverb(room_size=0.65, damping=0.50, wet_level=0.35, dry_level=0.80, width=0.85),
     pb.Compressor(threshold_db=-14, ratio=2.5, attack_ms=8, release_ms=180),
-    pb.Gain(gain_db=0.5),
+    pb.Gain(gain_db=-2.0),
+    pb.Limiter(threshold_db=-3.0),
 ])
 piano_buf = apply_pb(piano_buf, piano_board)
 print(f'  Piano  notes={len(piano_notes)}  max={np.abs(piano_buf).max():.3f}')
@@ -615,10 +618,11 @@ bell_buf[:, 1] *= (sc_gain * 0.10 + 0.90)
 
 bell_board = pb.Pedalboard([
     pb.HighpassFilter(cutoff_frequency_hz=300),
-    pb.LowpassFilter(cutoff_frequency_hz=8000),
+    pb.LowpassFilter(cutoff_frequency_hz=1800),
     pb.Reverb(room_size=0.80, damping=0.45, wet_level=0.45, dry_level=0.70, width=0.92),
     pb.Compressor(threshold_db=-16, ratio=2.0, attack_ms=6, release_ms=200),
-    pb.Gain(gain_db=0.5),
+    pb.Gain(gain_db=-2.0),
+    pb.Limiter(threshold_db=-3.0),
 ])
 bell_buf = apply_pb(bell_buf, bell_board)
 print(f'  Bell  notes={len(bell_notes)}  max={np.abs(bell_buf).max():.3f}')
@@ -710,48 +714,67 @@ fx_panned    = pan_stereo(fx_buf, 0.0)
 mix = (drum_panned  * 0.90 +
        bass_panned  * 0.72 +
        pad_panned   * 0.50 +
-       pluck_panned * 0.38 +    # PLUCK MIX: melody -6dB
-       brass_panned * 0.30 +    # BRASS MIX: cap at 0.30
-       piano_panned * 0.35 +    # PIANO MIX: melody -6dB
-       bell_panned  * 0.28 +    # BELL MIX: cap at 0.28
+       pluck_panned * 0.22 +    # PLUCK MIX: muffled + quiet
+       brass_panned * 0.18 +    # BRASS MIX: muffled + quiet
+       piano_panned * 0.20 +    # PIANO MIX: muffled + quiet
+       bell_panned  * 0.16 +    # BELL MIX: muffled + quiet
        fx_panned    * 0.50)
 
 
 # ===========================================================================
-# STEP 12 — Master chain
+# STEP 12 — Master chain (NO limiter — limiter comes after LUFS norm)
 # ===========================================================================
 print('Step 12: Master chain ...')
 master_board = pb.Pedalboard([
     pb.HighpassFilter(cutoff_frequency_hz=28),
     pb.LowpassFilter(cutoff_frequency_hz=18000),
-    pb.Compressor(threshold_db=-10, ratio=2.5, attack_ms=15, release_ms=200),
-    pb.Distortion(drive_db=3.0),
-    pb.Gain(gain_db=2.5),
-    pb.Limiter(threshold_db=-0.5),
+    pb.Compressor(threshold_db=-12, ratio=2.5, attack_ms=15, release_ms=200),
+    pb.Distortion(drive_db=1.5),
+    pb.Gain(gain_db=1.0),
+    # NO limiter here — applied AFTER LUFS normalization so they don't fight
 ])
 mix  = apply_pb(mix, master_board)
 trim = int((SONG + 2.0) * SR)
 mix  = mix[:trim]
 
+# Fade out over last 4 bars
+FADE_BARS  = 4
+fade_start = int(bar_to_s(NBARS - FADE_BARS) * SR)
+fade_end   = trim
+fade_len   = fade_end - fade_start
+if fade_len > 0:
+    fade_curve = np.linspace(1.0, 0.0, fade_len) ** 2   # quadratic for natural feel
+    mix[fade_start:fade_end, 0] *= fade_curve
+    mix[fade_start:fade_end, 1] *= fade_curve
+    print(f'  Fade out: last {FADE_BARS} bars ({fade_len/SR:.1f}s)')
+
 
 # ===========================================================================
-# STEP 12.5 — LUFS normalization
+# STEP 12.5 — LUFS normalization (measure on non-faded region, then limit)
 # ===========================================================================
 print('Step 12.5: LUFS normalization ...')
 meter = pyln.Meter(SR, block_size=0.400)
 TARGET_LUFS = -14.0
 
-lufs_before = meter.integrated_loudness(mix)
-print(f'  Pre-norm LUFS: {lufs_before:.1f}')
+# Measure LUFS on the non-faded portion only (exclude intro + fade-out)
+# so the quiet sections don't skew the measurement
+measure_start = int(bar_to_s(INTRO_E) * SR)
+measure_end   = fade_start
+measure_region = mix[measure_start:measure_end]
+
+lufs_before = meter.integrated_loudness(measure_region)
+print(f'  Pre-norm LUFS (hooks+verse): {lufs_before:.1f}')
 if np.isfinite(lufs_before):
     gain_db = TARGET_LUFS - lufs_before
     mix = mix * (10 ** (gain_db / 20.0))
-    limit_board = pb.Pedalboard([pb.Limiter(threshold_db=-0.5)])
-    mix = apply_pb(mix, limit_board)
-    lufs_after = meter.integrated_loudness(mix)
-    print(f'  Post-norm LUFS: {lufs_after:.1f}  (target: {TARGET_LUFS})')
-else:
-    print('  Could not measure LUFS -- skipping normalization')
+    print(f'  Applied {gain_db:+.1f} dB gain')
+
+# Final true-peak limiter AFTER normalization — ceiling only, no loudness boost
+limit_board = pb.Pedalboard([pb.Limiter(threshold_db=-1.0)])
+mix = apply_pb(mix, limit_board)
+
+lufs_after = meter.integrated_loudness(mix[measure_start:measure_end])
+print(f'  Post-norm LUFS (hooks+verse): {lufs_after:.1f}  (target: {TARGET_LUFS})')
 
 
 # ===========================================================================
@@ -778,9 +801,11 @@ print(f'\nDone!  ->  {OUT_MP3}')
 
 
 # ===========================================================================
-# STEP 13.5 — Mix analysis
+# STEP 13.5 — Mix analysis + per-section loudness + artifact detection
 # ===========================================================================
-print('\n-- Mix Analysis --')
+print('\n== Mix Analysis ==')
+
+# --- Global metrics ---
 y_mono = mix.mean(axis=1).astype(np.float32)
 rms_val = np.sqrt(np.mean(y_mono ** 2))
 _spec = np.abs(np.fft.rfft(y_mono))
@@ -789,12 +814,96 @@ _spec_sum = _spec.sum() + 1e-9
 centroid_hz = np.sum(_freqs * _spec) / _spec_sum
 bw_hz = np.sqrt(np.sum(((_freqs - centroid_hz) ** 2) * _spec) / _spec_sum)
 final_lufs = meter.integrated_loudness(mix)
+peak_db = 20 * np.log10(np.abs(mix).max() + 1e-9)
 print(f'  Spectral centroid: {centroid_hz:.0f} Hz')
 print(f'  Spectral bandwidth: {bw_hz:.0f} Hz')
 print(f'  RMS: {rms_val:.4f}  ({20*np.log10(rms_val+1e-9):.1f} dB)')
 print(f'  Integrated LUFS: {final_lufs:.1f}')
+print(f'  True peak: {peak_db:.1f} dB')
 
-# librosa analysis in subprocess (avoids dawdreamer/numba LLVM conflict)
+# --- Per-section loudness ---
+print('\n-- Per-Section Loudness --')
+SECTIONS = [
+    ('Intro',   INTRO_S,  INTRO_E),
+    ('Hook A',  HOOKA_S,  HOOKA_E),
+    ('Verse',   VERSE_S,  VERSE_E),
+    ('Bridge',  BRIDGE_S, BRIDGE_E),
+    ('Hook B',  HOOKB_S,  HOOKB_E),
+]
+section_warnings = []
+for name, s_bar, e_bar in SECTIONS:
+    s_samp = int(bar_to_s(s_bar) * SR)
+    e_samp = min(int(bar_to_s(e_bar) * SR), len(mix))
+    section = mix[s_samp:e_samp]
+    if len(section) < SR:
+        continue
+    sec_lufs = meter.integrated_loudness(section)
+    sec_peak = 20 * np.log10(np.abs(section).max() + 1e-9)
+    sec_rms  = np.sqrt(np.mean(section.mean(axis=1) ** 2))
+    sec_rms_db = 20 * np.log10(sec_rms + 1e-9)
+    status = ''
+    if np.isfinite(sec_lufs) and sec_lufs > TARGET_LUFS + 3:
+        status = ' << TOO LOUD'
+        section_warnings.append(f'{name} is {sec_lufs - TARGET_LUFS:+.1f} dB over target')
+    if sec_peak > -0.5:
+        status += ' << CLIPPING'
+        section_warnings.append(f'{name} peak at {sec_peak:.1f} dB (near 0)')
+    print(f'  {name:<10} LUFS: {sec_lufs:>6.1f}  peak: {sec_peak:>6.1f} dB  '
+          f'RMS: {sec_rms_db:>6.1f} dB{status}')
+
+# --- Artifact detection ---
+print('\n-- Artifact Check --')
+artifact_warnings = []
+
+# Clipping: count samples near +/- 1.0
+clip_threshold = 0.99
+clip_count = np.sum(np.abs(mix) > clip_threshold)
+if clip_count > 0:
+    clip_ms = clip_count / SR / 2 * 1000  # /2 for stereo
+    artifact_warnings.append(f'Clipping: {clip_count} samples ({clip_ms:.0f} ms) above {clip_threshold}')
+    print(f'  CLIP: {clip_count} samples above {clip_threshold} ({clip_ms:.0f} ms)')
+else:
+    print(f'  Clipping: none')
+
+# DC offset
+dc_L = np.abs(np.mean(mix[:, 0]))
+dc_R = np.abs(np.mean(mix[:, 1]))
+if dc_L > 0.005 or dc_R > 0.005:
+    artifact_warnings.append(f'DC offset detected: L={dc_L:.4f} R={dc_R:.4f}')
+    print(f'  DC offset: L={dc_L:.4f} R={dc_R:.4f} << NEEDS HPF')
+else:
+    print(f'  DC offset: clean (L={dc_L:.4f} R={dc_R:.4f})')
+
+# Phase cancellation: compare mono RMS vs stereo RMS
+mono_rms = np.sqrt(np.mean(y_mono ** 2))
+stereo_rms = np.sqrt(np.mean(mix ** 2))
+mono_loss_db = 20 * np.log10(mono_rms / (stereo_rms + 1e-9) + 1e-9)
+if mono_loss_db < -3.0:
+    artifact_warnings.append(f'Phase cancellation: {mono_loss_db:.1f} dB mono loss')
+    print(f'  Phase: {mono_loss_db:.1f} dB mono loss << CHECK STEREO WIDENING')
+else:
+    print(f'  Phase: {mono_loss_db:.1f} dB mono loss (ok)')
+
+# Silent sections: check each section has audio
+for name, s_bar, e_bar in SECTIONS:
+    s_samp = int(bar_to_s(s_bar) * SR)
+    e_samp = min(int(bar_to_s(e_bar) * SR), len(mix))
+    section = mix[s_samp:e_samp]
+    sec_peak_abs = np.abs(section).max()
+    if sec_peak_abs < 0.01:
+        artifact_warnings.append(f'{name} is nearly silent (peak {sec_peak_abs:.4f})')
+        print(f'  SILENT: {name} peak={sec_peak_abs:.4f}')
+
+# Summary
+all_warnings = section_warnings + artifact_warnings
+if all_warnings:
+    print(f'\n  !! {len(all_warnings)} WARNING(S):')
+    for w in all_warnings:
+        print(f'     - {w}')
+else:
+    print('\n  All checks passed.')
+
+# --- librosa analysis (subprocess — avoids dawdreamer/numba LLVM conflict) ---
 _analysis = subprocess.run(
     ['python', '-c', f"""
 import numpy as np, json, librosa
@@ -806,7 +915,7 @@ print(json.dumps({{"centroid": c, "rms": r, "bandwidth": b}}))
 """], capture_output=True, text=True)
 if _analysis.returncode == 0:
     _a = json.loads(_analysis.stdout.strip())
-    print(f'  librosa centroid: {_a["centroid"]:.0f} Hz')
+    print(f'\n  librosa centroid: {_a["centroid"]:.0f} Hz')
     print(f'  librosa bandwidth: {_a["bandwidth"]:.0f} Hz')
     print(f'  librosa RMS: {_a["rms"]:.4f}  ({20*np.log10(_a["rms"]+1e-9):.1f} dB)')
-print('------------------')
+print('====================')

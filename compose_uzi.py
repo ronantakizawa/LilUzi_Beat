@@ -64,6 +64,20 @@ def bb(bar, beat=0.0):
     return float(bar * BPB + beat)
 
 
+def shift_pitch(pitch_str, oct_offset):
+    """Shift a pitch string by oct_offset octaves. e.g. shift_pitch('C4', 1) -> 'C5'."""
+    if pitch_str is None or oct_offset == 0:
+        return pitch_str
+    n = note.Note(pitch_str)
+    n.octave += oct_offset
+    return n.nameWithOctave
+
+
+# Octave pattern within each 16-bar hook (4 cycles of 4 bars):
+# cycle 0: base, cycle 1: +1 oct, cycle 2: -1 oct, cycle 3: +1 oct
+HOOK_OCT_PATTERN = [0, 0, 1, 1]
+
+
 # --- Chord tables -------------------------------------------------------
 # i->VI->III->VII in C minor
 # Inversions chosen so adjacent chords share common tones
@@ -323,7 +337,7 @@ def create_pluck():
     part.partName = 'Pluck'
     part.insert(0, tempo.MetronomeMark(number=BPM))
 
-    def write_phrase(phrase, start_bar, vel=44):
+    def write_phrase(phrase, start_bar, vel=44, oct_offset=0):
         for bar_off, motif in enumerate(phrase):
             o    = bb(start_bar + bar_off)
             beat = 0.0
@@ -331,25 +345,29 @@ def create_pluck():
                 if pitch is None:
                     part.insert(o + beat, note.Rest(quarterLength=dur))
                 else:
-                    nd = note.Note(pitch, quarterLength=dur)
+                    p = shift_pitch(pitch, oct_offset)
+                    nd = note.Note(p, quarterLength=dur)
                     nd.volume.velocity = int(np.clip(vel + random.randint(-3, 3), 1, 50))
                     part.insert(o + beat, nd)
                 beat += dur
 
     # No pluck in intro
-    # Hook A (bars 8-23)
-    for cycle in range(HOOKA_S, HOOKA_E, 4):
-        write_phrase(PLUCK_HOOK, cycle, vel=random.randint(42, 48))
 
-    # Verse (bars 24-39) — sparser
+    # Hook A (bars 8-23) — octave shifts within hook
+    for i, cycle in enumerate(range(HOOKA_S, HOOKA_E, 4)):
+        write_phrase(PLUCK_HOOK, cycle, vel=random.randint(42, 48),
+                     oct_offset=HOOK_OCT_PATTERN[i])
+
+    # Verse (bars 24-39) — sparser, base octave
     for cycle in range(VERSE_S, VERSE_E, 4):
-        write_phrase(PLUCK_VERSE, cycle, vel=random.randint(38, 44))
+        write_phrase(PLUCK_VERSE, cycle, vel=random.randint(38, 44), oct_offset=0)
 
     # Bridge: no pluck (pad+piano+bell carry it)
 
-    # Hook B (bars 48-63)
-    for cycle in range(HOOKB_S, HOOKB_E, 4):
-        write_phrase(PLUCK_HOOK, cycle, vel=random.randint(42, 48))
+    # Hook B (bars 48-63) — same octave pattern as Hook A
+    for i, cycle in enumerate(range(HOOKB_S, HOOKB_E, 4)):
+        write_phrase(PLUCK_HOOK, cycle, vel=random.randint(42, 48),
+                     oct_offset=HOOK_OCT_PATTERN[i])
 
     return part
 
@@ -363,7 +381,7 @@ def create_brass():
     part.partName = 'Brass'
     part.insert(0, tempo.MetronomeMark(number=BPM))
 
-    def write_phrase(phrase, start_bar, vel=44):
+    def write_phrase(phrase, start_bar, vel=44, oct_offset=0):
         for bar_off, motif in enumerate(phrase):
             o    = bb(start_bar + bar_off)
             beat = 0.0
@@ -371,19 +389,22 @@ def create_brass():
                 if pitch is None:
                     part.insert(o + beat, note.Rest(quarterLength=dur))
                 else:
-                    nd = note.Note(pitch, quarterLength=dur)
+                    p = shift_pitch(pitch, oct_offset)
+                    nd = note.Note(p, quarterLength=dur)
                     nd.volume.velocity = int(np.clip(vel + random.randint(-2, 2), 1, 48))
                     part.insert(o + beat, nd)
                 beat += dur
 
     # Brass only in hooks (not verse, not bridge — it's the hook identity)
-    # Hook A (bars 8-23)
-    for cycle in range(HOOKA_S, HOOKA_E, 4):
-        write_phrase(BRASS_HOOK, cycle, vel=random.randint(42, 46))
+    # Hook A (bars 8-23) — octave shifts within hook
+    for i, cycle in enumerate(range(HOOKA_S, HOOKA_E, 4)):
+        write_phrase(BRASS_HOOK, cycle, vel=random.randint(42, 46),
+                     oct_offset=HOOK_OCT_PATTERN[i])
 
-    # Hook B (bars 48-63)
-    for cycle in range(HOOKB_S, HOOKB_E, 4):
-        write_phrase(BRASS_HOOK, cycle, vel=random.randint(42, 46))
+    # Hook B (bars 48-63) — same octave pattern as Hook A
+    for i, cycle in enumerate(range(HOOKB_S, HOOKB_E, 4)):
+        write_phrase(BRASS_HOOK, cycle, vel=random.randint(42, 46),
+                     oct_offset=HOOK_OCT_PATTERN[i])
 
     return part
 
@@ -397,16 +418,17 @@ def create_piano():
     part.partName = 'Piano'
     part.insert(0, tempo.MetronomeMark(number=BPM))
 
-    def arp_bar(bar, pattern, vel=42):
+    def arp_bar(bar, pattern, vel=42, oct_offset=0):
         o = bb(bar)
         chord_tones = CHORDS[bar % 4]
         beat = 0.0
         for tone_idx, oct_shift, dur in pattern:
             idx = min(tone_idx, len(chord_tones) - 1)
             pitch_str = chord_tones[idx]
-            if oct_shift != 0:
+            total_shift = oct_shift + oct_offset
+            if total_shift != 0:
                 n_obj = note.Note(pitch_str)
-                n_obj.octave += oct_shift
+                n_obj.octave += total_shift
                 pitch_str = n_obj.nameWithOctave
             nd = note.Note(pitch_str, quarterLength=dur)
             nd.volume.velocity = int(np.clip(vel + random.randint(-3, 3), 1, 46))
@@ -414,24 +436,28 @@ def create_piano():
             beat += dur
 
     # No piano in intro
-    # Hook A
+    # Hook A — octave shifts within hook (per 4-bar cycle)
     for bar in range(HOOKA_S, HOOKA_E):
-        arp_bar(bar, PIANO_ARP_HOOK, vel=42)
+        cycle_idx = (bar - HOOKA_S) // 4
+        arp_bar(bar, PIANO_ARP_HOOK, vel=42,
+                oct_offset=HOOK_OCT_PATTERN[cycle_idx])
 
-    # Verse
+    # Verse — base octave
     for bar in range(VERSE_S, VERSE_E):
-        arp_bar(bar, PIANO_ARP_VERSE, vel=38)
+        arp_bar(bar, PIANO_ARP_VERSE, vel=38, oct_offset=0)
 
-    # Bridge: held root note per bar
+    # Bridge: held root note, base octave
     for bar in range(BRIDGE_S, BRIDGE_E):
         chord_tones = CHORDS[bar % 4]
         nd = note.Note(chord_tones[0], quarterLength=4.0)
         nd.volume.velocity = 38
         part.insert(bb(bar), nd)
 
-    # Hook B
+    # Hook B — same octave pattern as Hook A
     for bar in range(HOOKB_S, HOOKB_E):
-        arp_bar(bar, PIANO_ARP_HOOK, vel=42)
+        cycle_idx = (bar - HOOKB_S) // 4
+        arp_bar(bar, PIANO_ARP_HOOK, vel=42,
+                oct_offset=HOOK_OCT_PATTERN[cycle_idx])
 
     return part
 
@@ -445,28 +471,31 @@ def create_bell():
     part.partName = 'Bell'
     part.insert(0, tempo.MetronomeMark(number=BPM))
 
-    def bell_cycle(start_bar, vel=40):
+    def bell_cycle(start_bar, vel=40, oct_offset=0):
         for bar_off, beat, pitch in BELL_HITS:
-            nd = note.Note(pitch, quarterLength=1.0)
+            p = shift_pitch(pitch, oct_offset)
+            nd = note.Note(p, quarterLength=1.0)
             nd.volume.velocity = int(np.clip(vel + random.randint(-2, 2), 1, 44))
             part.insert(bb(start_bar + bar_off, beat), nd)
 
     # No bell in intro
-    # Hook A (bars 8-23)
-    for cycle_start in range(HOOKA_S, HOOKA_E, 4):
-        bell_cycle(cycle_start, vel=random.randint(38, 42))
+    # Hook A (bars 8-23) — octave shifts within hook
+    for i, cycle_start in enumerate(range(HOOKA_S, HOOKA_E, 4)):
+        bell_cycle(cycle_start, vel=random.randint(38, 42),
+                   oct_offset=HOOK_OCT_PATTERN[i])
 
-    # Verse — fewer bells (every other cycle)
+    # Verse — fewer bells, base octave
     for cycle_start in range(VERSE_S, VERSE_E, 8):
-        bell_cycle(cycle_start, vel=random.randint(36, 40))
+        bell_cycle(cycle_start, vel=random.randint(36, 40), oct_offset=0)
 
-    # Bridge
+    # Bridge — base octave
     for cycle_start in range(BRIDGE_S, BRIDGE_E, 4):
-        bell_cycle(cycle_start, vel=random.randint(38, 42))
+        bell_cycle(cycle_start, vel=random.randint(38, 42), oct_offset=0)
 
-    # Hook B
-    for cycle_start in range(HOOKB_S, HOOKB_E, 4):
-        bell_cycle(cycle_start, vel=random.randint(38, 42))
+    # Hook B — same octave pattern as Hook A
+    for i, cycle_start in enumerate(range(HOOKB_S, HOOKB_E, 4)):
+        bell_cycle(cycle_start, vel=random.randint(38, 42),
+                   oct_offset=HOOK_OCT_PATTERN[i])
 
     return part
 
